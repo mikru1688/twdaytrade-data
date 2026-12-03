@@ -21,5 +21,7 @@ All data comes from Taiwan Stock Exchange and Taipei Exchange OpenAPI endpoints 
 | 期貨市場三大法人-區分各期貨契約-依日期（11596） | `…?data_name=MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate` |
 | 期貨大額交易人未沖銷部位資料（11337） | `…?data_name=OpenInterestOfLargeTradersFutures` |
 | 期貨每日交易行情（11319，含一般／盤後交易時段） | `…?data_name=DailyMarketReportFut` |
+| 期貨市場三大法人-選擇權買賣權分計-依日期（11600） | `…?data_name=MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate` |
+| 選擇權每日交易行情（11320，含一般／盤後交易時段） | `…?data_name=DailyMarketReportOpt` |
 
 The data is for reference only. Announcements by the Taiwan Stock Exchange, the Taipei Exchange and the Taiwan Futures Exchange prevail. Nothing here is investment advice.
