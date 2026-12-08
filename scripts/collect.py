@@ -30,7 +30,7 @@ GAP_SECONDS = 5
 BACKOFF = (10, 20, 40)
 MIN_ROW_RATIO = 0.7  # rows below 70% of the previous file => INVALID
 # Ranking lists (e.g. 三大法人買賣超排行): row count varies with the day, so skip the ratio check.
-NO_ROW_RATIO = {"tpex_3insti_trading"}
+NO_ROW_RATIO = {"tpex_3insti_trading", "taifex_daily_options"}  # option series rows drop sharply after expiries
 HOLIDAY_URL = "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule"
 # Daily market totals for the current month: lists the days the market actually traded.
 TRADED_URL = "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK"
@@ -57,6 +57,8 @@ SOURCES = {
     "taifex_institutional_futures": ("daily", TAIFEX_CSV + "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"),  # 11596
     "taifex_large_traders_futures": ("daily", TAIFEX_CSV + "OpenInterestOfLargeTradersFutures"),  # 11337
     "taifex_daily_futures": ("daily", TAIFEX_CSV + "DailyMarketReportFut"),  # 11319 期貨每日交易行情（含交易時段）
+    "taifex_institutional_options": ("daily", TAIFEX_CSV + "MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate"),  # 11600 三大法人-選擇權買賣權分計
+    "taifex_daily_options": ("daily", TAIFEX_CSV + "DailyMarketReportOpt"),  # 11320 選擇權每日交易行情（含交易時段）
 }
 
 ROC_DATE = re.compile(r"^(\d{3})(\d{2})(\d{2})$")
