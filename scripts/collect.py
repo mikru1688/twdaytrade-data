@@ -116,6 +116,17 @@ def latest_file(folder):
     return os.path.join(folder, files[-1]) if files else None
 
 
+def stored_date(folder):
+    """Data date of the newest saved file (files are named <YYYY-MM-DD>.json.gz)."""
+    path = latest_file(folder)
+    if not path:
+        return None
+    try:
+        return date.fromisoformat(os.path.basename(path)[: -len(".json.gz")])
+    except ValueError:
+        return None
+
+
 def gzip_bytes(raw):
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0, compresslevel=9) as gz:
@@ -205,11 +216,18 @@ def main():
         if kind == "profile" and not profile_due(folder, now):
             item.update(status="SKIPPED", note="weekly (Mondays)")
             continue
+        source_expected = expected_next_morning if kind == "next_morning" else expected
         try:
             rows, attempts = fetch_json(url)
             item["attempts"] = attempts
         except Exception as exc:  # noqa: BLE001
-            item.update(status="FAILED", attempts=len(BACKOFF), note=str(exc)[:200])
+            error = str(exc)[:200]
+            stored = stored_date(folder)
+            if kind in ("daily", "next_morning") and stored and stored >= source_expected:
+                # Upstream outage after the expected day was already saved: nothing is missing yet.
+                item.update(status="STALE", attempts=len(BACKOFF), dataDate=stored.isoformat(), note=f"fetch failed; stored data already covers expected day: {error}")
+            else:
+                item.update(status="FAILED", attempts=len(BACKOFF), note=error)
             continue
         if not isinstance(rows, list) or not rows:
             item.update(status="INVALID", rows=0, note="empty or not a list")
@@ -234,14 +252,13 @@ def main():
             with open(os.path.join(folder, f"{day}.json.gz"), "wb") as fh:
                 fh.write(gzip_bytes(canonical))
             item["saved"] = True
-        source_expected = expected_next_morning if kind == "next_morning" else expected
         if kind in ("daily", "next_morning") and d and d < source_expected:
             item["status"] = "PENDING"
         else:
             item["status"] = "OK"
 
     statuses = {r["status"] for r in results}
-    daily = [r for r in results if r["kind"] == "daily" and r["status"] in ("OK", "PENDING")]
+    daily = [r for r in results if r["kind"] == "daily" and r["status"] in ("OK", "PENDING", "STALE")]
     nothing_today = bool(daily) and all(r["status"] == "PENDING" for r in daily)
     # Every daily source still shows an older day and FMTQIK has no entry for the expected day:
     # an unannounced closure (e.g. typhoon), not a failure. Same evening from 20:00, or the next morning.
