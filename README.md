@@ -24,4 +24,24 @@ All data comes from Taiwan Stock Exchange and Taipei Exchange OpenAPI endpoints 
 | 期貨市場三大法人-選擇權買賣權分計-依日期（11600） | `…?data_name=MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate` |
 | 選擇權每日交易行情（11320，含一般／盤後交易時段） | `…?data_name=DailyMarketReportOpt` |
 
+## Derived data
+
+`data/derived/retail_long_short.json.gz` is **derived data**: totals computed from the daily files of two datasets above, rebuilt from the whole history by `scripts/derive_retail_long_short.py` after each collection (offline; the file changes only when its content does).
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`. Adding an optional field keeps the version; renaming a field or changing its type or meaning raises it |
+| `attribution` | Source datasets, provider, year, license and license URL |
+| `days[].date` | Trading day (`YYYY-MM-DD`), ascending, from the first to the last day that has both daily files |
+| `days[].MTX`, `days[].TMF` | Mini (小型臺指) and micro (微型臺指) TAIEX futures; `null` when that day's data is missing or incomplete |
+| `openInterest` | Total open interest, regular session, all expiries including weekly contracts, spreads excluded |
+| `institutionalLong`, `institutionalShort` | Long and short open interest summed over the three institutional investor types |
+| `close`, `closeContractMonth` | Last traded price (最後成交價) of the nearest monthly contract in the regular session, and its `YYYYMM`; both `null` when there is no price |
+
+All numbers are strings (contract counts without separators; prices as published) or `null`. Trading days are taken from the dates listed in dataset 11322 (臺指選擇權Put/Call比): a listed day inside the range without both daily files has `null` for both products. A missing day is not interpolated. A daily file that has no row at all for either product is treated as a source change: the derived file is not updated.
+
+Sources: Securities and Futures Bureau, Financial Supervisory Commission (金融監督管理委員會證券期貨局), 2015, [期貨每日交易行情 (11319)](https://data.gov.tw/dataset/11319) and [期貨市場三大法人-區分各期貨契約-依日期 (11596)](https://data.gov.tw/dataset/11596), under the [Open Government Data License, version 1.0](https://data.gov.tw/license). For reference only.
+
+## Disclaimer
+
 The data is for reference only. Announcements by the Taiwan Stock Exchange, the Taipei Exchange and the Taiwan Futures Exchange prevail. Nothing here is investment advice.

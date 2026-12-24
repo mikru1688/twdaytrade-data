@@ -50,6 +50,13 @@ jobs:
         id: collect
         run: python3 scripts/collect.py
 
+      - name: Derive retail long/short series
+        # Also after a failed fetch: the files already saved are still committed below.
+        if: always()
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/derive_retail_long_short.py
+
       - name: Commit
         id: commit
         if: always()
