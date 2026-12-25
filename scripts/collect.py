@@ -13,7 +13,6 @@ Writes a run status to $STATUS_PATH (default: status.json) and exits:
   2 = INVALID (data anomaly; a rerun will not help)
 """
 import gzip
-import csv
 import io
 import json
 import os
@@ -40,7 +39,9 @@ SUSPECT_CLOSED_HOUR = 20  # from 20:00 Taipei, "nothing published today" means t
 # "next_morning": daily data the source publishes only early the next morning (~05:20 Taipei),
 #   so it is expected to match the previous trading day, not today;
 # "tracker": fetched every run, no date expectation; "profile": weekly reference data.
-TAIFEX_CSV = "https://www.taifex.com.tw/data_gov/taifex_open_data.asp?data_name="
+# TAIFEX OpenAPI (listed on data.gov.tw next to the CSV address). The CSV address
+# (www.taifex.com.tw/data_gov/taifex_open_data.asp) answers HTTP 403 with a bot challenge since 2026-12-25.
+TAIFEX_API = "https://openapi.taifex.com.tw/v1/"
 
 SOURCES = {
     "tpex_3insti_daily_trading": ("daily", "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"),
@@ -52,13 +53,115 @@ SOURCES = {
     "tpex_mopsfin_t187ap03_O": ("profile", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"),
     # 集中市場漲跌證券數統計表: content stuck at 1150605 as of 2026-11-24; tracked to see whether it resumes.
     "twse_twtazu_od": ("tracker", "https://openapi.twse.com.tw/v1/opendata/twtazu_od"),
-    # TAIFEX via data.gov.tw (政府資料開放授權條款): CSV, stored as JSON rows.
-    "taifex_put_call_ratio": ("daily", TAIFEX_CSV + "PutCallRatio"),  # 11322 臺指選擇權Put/Call比
-    "taifex_institutional_futures": ("daily", TAIFEX_CSV + "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"),  # 11596
-    "taifex_large_traders_futures": ("daily", TAIFEX_CSV + "OpenInterestOfLargeTradersFutures"),  # 11337
-    "taifex_daily_futures": ("daily", TAIFEX_CSV + "DailyMarketReportFut"),  # 11319 期貨每日交易行情（含交易時段）
-    "taifex_institutional_options": ("daily", TAIFEX_CSV + "MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate"),  # 11600 三大法人-選擇權買賣權分計
-    "taifex_daily_options": ("daily", TAIFEX_CSV + "DailyMarketReportOpt"),  # 11320 選擇權每日交易行情（含交易時段）
+    # TAIFEX via data.gov.tw (政府資料開放授權條款): OpenAPI JSON, stored with the CSV column names.
+    "taifex_put_call_ratio": ("daily", TAIFEX_API + "PutCallRatio"),  # 11322 臺指選擇權Put/Call比
+    "taifex_institutional_futures": ("daily", TAIFEX_API + "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"),  # 11596
+    "taifex_large_traders_futures": ("daily", TAIFEX_API + "OpenInterestOfLargeTradersFutures"),  # 11337
+    "taifex_daily_futures": ("daily", TAIFEX_API + "DailyMarketReportFut"),  # 11319 期貨每日交易行情（含交易時段）
+    "taifex_institutional_options": ("daily", TAIFEX_API + "MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate"),  # 11600 三大法人-選擇權買賣權分計
+    "taifex_daily_options": ("daily", TAIFEX_API + "DailyMarketReportOpt"),  # 11320 選擇權每日交易行情（含交易時段）
+}
+
+# OpenAPI field name -> column name of the former CSV, in the order both sources use.
+# Files keep the CSV column names so that readers of data/raw see no change.
+TAIFEX_FIELDS = {
+    "PutCallRatio": (
+        ("Date", "日期"),
+        ("PutVolume", "賣權成交量"),
+        ("CallVolume", "買權成交量"),
+        ("PutCallVolumeRatio%", "買賣權成交量比率%"),
+        ("PutOI", "賣權未平倉量"),
+        ("CallOI", "買權未平倉量"),
+        ("PutCallOIRatio%", "買賣權未平倉量比率%"),
+    ),
+    "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate": (
+        ("Date", "日期"),
+        ("ContractCode", "商品名稱"),
+        ("Item", "身份別"),
+        ("TradingVolume(Long)", "多方交易口數"),
+        ("TradingValue(Long)(Thousands)", "多方交易契約金額(千元)"),
+        ("TradingVolume(Short)", "空方交易口數"),
+        ("TradingValue(Short)(Thousands)", "空方交易契約金額(千元)"),
+        ("TradingVolume(Net)", "多空交易口數淨額"),
+        ("TradingValue(Net)(Thousands)", "多空交易契約金額淨額(千元)"),
+        ("OpenInterest(Long)", "多方未平倉口數"),
+        ("ContractValueofOpenInterest(Long)(Thousands)", "多方未平倉契約金額(千元)"),
+        ("OpenInterest(Short)", "空方未平倉口數"),
+        ("ContractValueofOpenInterest(Short)(Thousands)", "空方未平倉契約金額(千元)"),
+        ("OpenInterest(Net)", "多空未平倉口數淨額"),
+        ("ContractValueofOpenInterest(Net)(Thousands)", "多空未平倉契約金額淨額(千元)"),
+    ),
+    "OpenInterestOfLargeTradersFutures": (
+        ("Date", "日期"),
+        ("Contract", "契約"),
+        ("ContractName", "商品名稱(契約名稱)"),
+        ("SettlementMonth", "到期月份(週別)"),
+        ("TypeOfTraders", "交易人類別"),
+        ("Top5Buy", "前五大交易人買方數量"),
+        ("Top5Sell", "前五大交易人賣方數量"),
+        ("Top10Buy", "前十大交易人買方數量"),
+        ("Top10Sell", "前十大交易人賣方數量"),
+        ("OIOfMarket", "全市場未沖銷部位數"),
+    ),
+    "DailyMarketReportFut": (
+        ("Date", "日期"),
+        ("Contract", "契約代號"),
+        ("ContractMonth(Week)", "到期月份(週別)"),
+        ("Open", "開盤價"),
+        ("High", "最高價"),
+        ("Low", "最低價"),
+        ("Last", "最後成交價"),
+        ("Change", "漲跌價"),
+        ("%", "漲跌%"),
+        ("Volume", "合計成交量"),
+        ("SettlementPrice", "結算價"),
+        ("OpenInterest", "未沖銷契約數"),
+        ("BestBid", "最後最佳買價"),
+        ("BestAsk", "最後最佳賣價"),
+        ("HistoricalHigh", "歷史最高價"),
+        ("HistoricalLow", "歷史最低價"),
+        ("TradingHalt", "是否因訊息面暫停交易"),
+        ("TradingSession", "交易時段"),
+        ("Volume(ExecutionsAmongSpreadOrderAndSingleOrderOnly)", "價差對單式委託成交量"),
+    ),
+    "MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate": (
+        ("Date", "日期"),
+        ("ContractCode", "商品名稱"),
+        ("CallPut", "買賣權別"),
+        ("Item", "身份別"),
+        ("TradingVolume(Long)", "買方交易口數"),
+        ("TradingValue(Long)(Thousands)", "買方交易契約金額(千元)"),
+        ("TradingVolume(Short)", "賣方交易口數"),
+        ("TradingValue(Short)(Thousands)", "賣方交易契約金額(千元)"),
+        ("TradingVolume(Net)", "交易口數買賣淨額"),
+        ("TradingValue(Net)(Thousands)", "交易契約金額買賣淨額(千元)"),
+        ("OpenInterest(Long)", "買方未平倉口數"),
+        ("ContractValueofOpenInterest(Long)(Thousands)", "買方未平倉契約金額(千元)"),
+        ("OpenInterest(Short)", "賣方未平倉口數"),
+        ("ContractValueofOpenInterest(Short)(Thousands)", "賣方未平倉契約金額(千元)"),
+        ("OpenInterest(Net)", "未平倉口數買賣淨額"),
+        ("ContractValueofOpenInterest(Net)(Thousands)", "未平倉契約金額買賣淨額(千元)"),
+    ),
+    "DailyMarketReportOpt": (
+        ("Date", "日期"),
+        ("Contract", "契約"),
+        ("ContractMonth(Week)", "到期月份(週別)"),
+        ("StrikePrice", "履約價"),
+        ("CallPut", "買賣權"),
+        ("Open", "開盤價"),
+        ("High", "最高價"),
+        ("Low", "最低價"),
+        ("Close", "最後成交價"),
+        ("Volume", "成交量"),
+        ("SettlementPrice", "結算價"),
+        ("OpenInterest", "未沖銷契約量"),
+        ("BestBid", "最後最佳買價"),
+        ("BestAsk", "最後最佳賣價"),
+        ("HistoricalHigh", "歷史最高價"),
+        ("HistoricalLow", "歷史最低價"),
+        ("TradingHalt", "是否因訊息面暫停交易"),
+        ("TradingSession", "交易時段"),
+    ),
 }
 
 ROC_DATE = re.compile(r"^(\d{3})(\d{2})(\d{2})$")
@@ -83,9 +186,10 @@ def fetch_json(url):
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 text = resp.read().decode("utf-8-sig").lstrip("\ufeff")
-                if url.startswith(TAIFEX_CSV):
-                    return parse_csv(text), attempt
-                return json.loads(text), attempt
+                rows = json.loads(text)
+                if url.startswith(TAIFEX_API):
+                    rows = rename_taifex(url[len(TAIFEX_API):], rows)
+                return rows, attempt
         except Exception as exc:  # noqa: BLE001
             last = exc
             if attempt < len(BACKOFF):
@@ -93,11 +197,20 @@ def fetch_json(url):
     raise RuntimeError(f"{type(last).__name__}: {last}")
 
 
-def parse_csv(text):
-    rows = list(csv.DictReader(io.StringIO(text)))
-    if not rows or None in rows[0]:
-        raise ValueError("CSV without a header row or with ragged rows")
-    return [{k.strip(): (v or "").strip() for k, v in r.items()} for r in rows]
+def rename_taifex(name, rows):
+    """Rename OpenAPI fields to the CSV column names; refuse any row whose fields differ from the known list."""
+    fields = TAIFEX_FIELDS[name]
+    expected = [api for api, _ in fields]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("TAIFEX OpenAPI: empty or non-list response")
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or list(row) != expected:
+            raise ValueError(f"TAIFEX OpenAPI {name}: unexpected fields")
+        if not all(isinstance(v, str) for v in row.values()):
+            raise ValueError(f"TAIFEX OpenAPI {name}: non-string value")
+        out.append({column: row[api].strip() for api, column in fields})
+    return out
 
 
 def data_date(rows):
