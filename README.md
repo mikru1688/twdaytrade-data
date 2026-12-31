@@ -2,7 +2,7 @@
 
 Daily after-hours open data snapshots used by the TWDayTrade iOS app.
 
-A scheduled GitHub Actions workflow fetches public open-data endpoints on weekdays (Taipei 14:43 for the TAIFEX day session, 17:47, 21:13, next-morning 07:13 check incl. TAIFEX night session, and 09:17 backup; GitHub often starts them hours late) and stores the raw JSON (compact, gzip-compressed) under `data/raw/<source>/<YYYY-MM-DD>.json.gz`. Files are written only when the content changes. Company-profile sources are fetched weekly (Mondays). `STOCK_DAY_ALL` is published by TWSE around 05:20 Taipei the next morning, so it is only expected to reach the previous trading day; the 07:13 check picks it up.
+A scheduled GitHub Actions workflow fetches public open-data endpoints on weekdays (Taipei 14:43 for the TAIFEX day session, 17:47, 21:13, next-morning 07:13 check incl. TAIFEX night session, and 09:17 backup, the last two also on Saturday for Friday's data; GitHub often starts them hours late) and stores the raw JSON (compact, gzip-compressed) under `data/raw/<source>/<YYYY-MM-DD>.json.gz`. Files are written only when the content changes. Company-profile sources are fetched weekly (Mondays). `STOCK_DAY_ALL` is published by TWSE around 05:20 Taipei the next morning, so it is only expected to reach the previous trading day; the 07:13 check picks it up.
 
 TAIFEX OpenAPI also shows a new trading day only the next morning. After collecting, the 21:13 run therefore checks TAIFEX every 15 minutes until 09:00 (`scripts/wait_taifex.py`, normally one small request per check) and starts one more collection as soon as all six datasets have the new day.
 
@@ -43,6 +43,22 @@ All data comes from Taiwan Stock Exchange, Taipei Exchange and Taiwan Futures Ex
 All numbers are strings (contract counts without separators; prices as published) or `null`. Trading days are taken from the dates listed in dataset 11322 (臺指選擇權Put/Call比): a listed day inside the range without both daily files has `null` for both products. A missing day is not interpolated. A daily file that has no row at all for either product is treated as a source change: the derived file is not updated.
 
 Sources: Securities and Futures Bureau, Financial Supervisory Commission (金融監督管理委員會證券期貨局), 2015, [期貨每日交易行情 (11319)](https://data.gov.tw/dataset/11319) and [期貨市場三大法人-區分各期貨契約-依日期 (11596)](https://data.gov.tw/dataset/11596), under the [Open Government Data License, version 1.0](https://data.gov.tw/license). For reference only.
+
+## After-hours push
+
+`.github/workflows/push.yml` runs after every collection, successful or not. (The morning collection started by the waiting job raises no `workflow_run`, so `collect.yml` starts the check itself with `repository_dispatch`.) When the five TAIFEX folders the app reads all have a new trading day, it sends one push to an FCM topic at 07:30 Taipei or later (never from 23:00 to 07:30, never on the evening of the trading day itself). The rules are in `scripts/after_hours_push.py`.
+
+| Repository variable | Meaning |
+|---|---|
+| `PUSH_MODE` | `record`: store when a push would be sent, send nothing. `send`: send. Missing or anything else: do nothing |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PUSH_SERVICE_ACCOUNT` | Identifiers for the short-lived FCM token. There is no stored key; only `main` of this repository can get a token |
+
+- `state/after_hours_push.json` holds the last day per topic and mode. The very first run only stores the current day as the starting point; after switching from `record` to `send`, the first day sent is the one after the last recorded day.
+- The state is stored before sending. `sending` that stays there means the outcome is unknown: that day is not sent again and a comment appears on the status issue. `failed` is sent again by the next run.
+- **Stop**: set `PUSH_MODE` to `off`, and cancel a run of "After-hours push" that is already waiting.
+- **Resume**: set it back to `send`. A day already stored is not repeated; if several days were missed, only the newest is sent.
+- **Remove**: delete `push.yml`, the script, its tests, the state file and the "Start the push check" step in `collect.yml`. Collection does not depend on them.
+- Running the workflow by hand only checks the permission (`validate_only`); it delivers nothing.
 
 ## Disclaimer
 

@@ -1,0 +1,96 @@
+name: After-hours push
+
+# A workflow of its own: waiting for 07:30 or a failed push must neither delay nor repeat a collection
+# (retry.yml only looks at "Collect open data").
+on:
+  workflow_run:
+    workflows: ["Collect open data"]
+    types: [completed]  # whatever the conclusion: an earlier day may still be unsent
+  repository_dispatch:
+    types: [collected]  # sent by collect.yml after the morning collection, which raises no workflow_run
+  workflow_dispatch:  # permission check only; nothing is delivered
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    if: github.event_name != 'workflow_dispatch' && (vars.PUSH_MODE == 'record' || vars.PUSH_MODE == 'send')
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    # One at a time. A newer run may replace a queued one: both judge everything again from main.
+    concurrency:
+      group: after-hours-push
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PYTHONDONTWRITEBYTECODE: "1"
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0  # the age of a file is read from its last commit
+
+      - name: Decide, wait and store
+        id: prepare
+        env:
+          PUSH_MODE: ${{ vars.PUSH_MODE }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          python3 scripts/after_hours_push.py prepare
+
+      - name: Get a short-lived FCM token
+        id: auth
+        if: steps.prepare.outputs.send == 'true'
+        # Without a token the next step stores "failed" and the next run sends.
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PUSH_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/firebase.messaging
+          access_token_lifetime: 1800s
+          create_credentials_file: false
+
+      - name: Send and store the outcome
+        if: steps.prepare.outputs.send == 'true'
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          DAY: ${{ steps.prepare.outputs.day }}
+          TOPICS: ${{ steps.prepare.outputs.topics }}
+        run: python3 scripts/after_hours_push.py deliver
+
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Get a short-lived FCM token
+        id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PUSH_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/firebase.messaging
+          access_token_lifetime: 1800s
+          create_credentials_file: false
+
+      - name: Validate without delivering
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 -B scripts/after_hours_push.py check
