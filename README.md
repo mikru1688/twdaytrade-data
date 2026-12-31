@@ -48,7 +48,7 @@ Sources: Securities and Futures Bureau, Financial Supervisory Commission (金融
 
 ## After-hours push
 
-`.github/workflows/push.yml` runs after every collection, successful or not. (The morning collection started by the waiting job raises no `workflow_run`, so `collect.yml` starts the check itself with `repository_dispatch`.) When the five TAIFEX folders the app reads all have a new trading day, it sends one push to an FCM topic at 07:30 Taipei or later (never from 23:00 to 07:30, never on the evening of the trading day itself). The rules are in `scripts/after_hours_push.py`.
+`.github/workflows/push.yml` runs after every collection, successful or not. (The morning collection started by the waiting job raises no `workflow_run`, so `collect.yml` starts the check itself with `repository_dispatch`.) It also runs at 02:23 Taipei from Tuesday to Saturday and waits for 07:30, because no collection may end in the early morning when the data was complete the evening before. When the five TAIFEX folders the app reads all have a new trading day, it sends one push to an FCM topic at 07:30 Taipei or later (never from 23:00 to 07:30, never on the evening of the trading day itself). The rules are in `scripts/after_hours_push.py`.
 
 | Repository variable | Meaning |
 |---|---|

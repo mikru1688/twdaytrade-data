@@ -578,6 +578,17 @@ class WorkflowTests(QuietTestCase):
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=collected && exit 0', step)
         self.assertIn("repository_dispatch:\n    types: [collected]", self.read("push.yml"))
 
+    def test_schedule_can_wait_until_the_opening(self):
+        """Needed when the data was complete the evening before and no collection ends in the early morning."""
+        text = self.read("push.yml")
+        (minute, hour, days), = re.findall(r'- cron: "(\d+) (\d+) \* \* (\S+)"', text)
+        self.assertEqual(days, "1-5")  # UTC days: Tuesday to Saturday in Taipei
+        start = (int(hour) + 8 - 24, int(minute))
+        self.assertGreaterEqual(start, push.WAIT_FROM)
+        limit = int(re.search(r"timeout-minutes: (\d+)", text).group(1))
+        wait = (push.OPEN[0] - start[0]) * 60 + push.OPEN[1] - start[1]
+        self.assertLess(wait + push.SETTLE_SECONDS // 60 + push.URL_ATTEMPTS * push.URL_RETRY_SECONDS // 60, limit)
+
     def test_push_job_settings(self):
         push_job, check_job = self.read("push.yml").split("\n  check:\n")
         self.assertIn("if: github.event_name != 'workflow_dispatch' && (vars.PUSH_MODE == 'record' || vars.PUSH_MODE == 'send')", push_job)
