@@ -12,6 +12,7 @@ Writes a run status to $STATUS_PATH (default: status.json) and exits:
   1 = FAILED (fetch errors; a rerun may help)
   2 = INVALID (data anomaly; a rerun will not help)
 """
+import csv
 import gzip
 import io
 import json
@@ -19,6 +20,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
@@ -39,9 +41,12 @@ SUSPECT_CLOSED_HOUR = 20  # from 20:00 Taipei, "nothing published today" means t
 # "next_morning": daily data the source publishes only early the next morning (~05:20 Taipei),
 #   so it is expected to match the previous trading day, not today;
 # "tracker": fetched every run, no date expectation; "profile": weekly reference data.
-# TAIFEX OpenAPI (listed on data.gov.tw next to the CSV address). The CSV address
-# (www.taifex.com.tw/data_gov/taifex_open_data.asp) answers HTTP 403 with a bot challenge since 2026-12-25.
+# TAIFEX lists two addresses per dataset on data.gov.tw. The CSV has a trading day the same evening, but answered
+# programs with HTTP 403 from 2026-12-25 to about 2026-12-31. The OpenAPI has it only the next morning.
+# TaifexReader asks the CSV first and falls back to the OpenAPI, which is the address in SOURCES.
 TAIFEX_API = "https://openapi.taifex.com.tw/v1/"
+TAIFEX_CSV = "https://www.taifex.com.tw/data_gov/taifex_open_data.asp?data_name="
+CSV_ATTEMPTS = 2
 
 SOURCES = {
     "tpex_3insti_daily_trading": ("daily", "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"),
@@ -53,7 +58,7 @@ SOURCES = {
     "tpex_mopsfin_t187ap03_O": ("profile", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"),
     # 集中市場漲跌證券數統計表: content stuck at 1150605 as of 2026-11-24; tracked to see whether it resumes.
     "twse_twtazu_od": ("tracker", "https://openapi.twse.com.tw/v1/opendata/twtazu_od"),
-    # TAIFEX via data.gov.tw (政府資料開放授權條款): OpenAPI JSON, stored with the CSV column names.
+    # TAIFEX via data.gov.tw (政府資料開放授權條款): stored with the CSV column names, whichever address was read.
     "taifex_put_call_ratio": ("daily", TAIFEX_API + "PutCallRatio"),  # 11322 臺指選擇權Put/Call比
     "taifex_institutional_futures": ("daily", TAIFEX_API + "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"),  # 11596
     "taifex_large_traders_futures": ("daily", TAIFEX_API + "OpenInterestOfLargeTradersFutures"),  # 11337
@@ -62,7 +67,7 @@ SOURCES = {
     "taifex_daily_options": ("daily", TAIFEX_API + "DailyMarketReportOpt"),  # 11320 選擇權每日交易行情（含交易時段）
 }
 
-# OpenAPI field name -> column name of the former CSV, in the order both sources use.
+# OpenAPI field name -> CSV column name, in the order both addresses use.
 # Files keep the CSV column names so that readers of data/raw see no change.
 TAIFEX_FIELDS = {
     "PutCallRatio": (
@@ -213,6 +218,64 @@ def rename_taifex(name, rows):
     return out
 
 
+def parse_taifex_csv(name, text):
+    """CSV text -> the same rows as rename_taifex; refuse anything but the known columns (e.g. an HTML page)."""
+    columns = [column for _, column in TAIFEX_FIELDS[name]]
+    lines = [line for line in csv.reader(io.StringIO(text.lstrip("\ufeff"), newline="")) if line]
+    if len(lines) < 2 or [c.strip() for c in lines[0]] != columns:
+        raise ValueError("not the known columns")
+    if any(len(line) != len(columns) for line in lines):
+        raise ValueError("ragged rows")
+    return [dict(zip(columns, (v.strip() for v in line))) for line in lines[1:]]
+
+
+class TaifexReader:
+    """Reads TAIFEX datasets for one run: the CSV first, the OpenAPI when the CSV fails or is behind."""
+
+    def __init__(self):
+        self.csv_down = None  # why the CSV address is not asked again in this run
+
+    def read_csv(self, name):
+        if self.csv_down:
+            raise RuntimeError(self.csv_down)
+        for attempt in range(1, CSV_ATTEMPTS + 1):
+            try:
+                req = urllib.request.Request(TAIFEX_CSV + name, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    body = resp.read()
+                break
+            except Exception as exc:  # noqa: BLE001
+                refused = isinstance(exc, urllib.error.HTTPError) and exc.code == 403
+                # A refusal is an answer: neither repeat the request nor ask for the other datasets.
+                if refused or attempt == CSV_ATTEMPTS:
+                    self.csv_down = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+                    raise RuntimeError(self.csv_down) from exc
+                time.sleep(BACKOFF[0])
+        return parse_taifex_csv(name, body.decode("utf-8-sig")), attempt
+
+    def fetch(self, url, expected):
+        """Return (rows, attempts, note). Raises RuntimeError when neither address gives rows."""
+        rows = None
+        try:
+            rows, attempts = self.read_csv(url[len(TAIFEX_API):])
+            day = data_date(rows)
+            if day and day >= expected:
+                return rows, attempts, "CSV"
+            problem = f"CSV has {day}"
+        except Exception as exc:  # noqa: BLE001
+            rows, problem = None, f"CSV: {str(exc)[:80]}"
+        try:
+            api_rows, api_attempts = fetch_json(url)
+        except Exception as exc:  # noqa: BLE001
+            if rows is None:
+                raise RuntimeError(f"{exc}; {problem}") from exc
+            return rows, attempts, f"CSV; OpenAPI: {str(exc)[:80]}"
+        api_day = data_date(api_rows)
+        if rows is not None and day and (api_day is None or api_day <= day):
+            return rows, attempts, "CSV"
+        return api_rows, api_attempts, f"OpenAPI ({problem})"
+
+
 def data_date(rows):
     if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
         return None
@@ -320,6 +383,7 @@ def main():
     holiday_today = now.hour >= 14 and not is_trading_day(today, closed, traded)
 
     results = []
+    taifex = TaifexReader()
     for i, (name, (kind, url)) in enumerate(SOURCES.items()):
         if i:
             time.sleep(GAP_SECONDS)
@@ -330,8 +394,13 @@ def main():
             item.update(status="SKIPPED", note="weekly (Mondays)")
             continue
         source_expected = expected_next_morning if kind == "next_morning" else expected
+        is_taifex = url.startswith(TAIFEX_API)
+        via = ""
         try:
-            rows, attempts = fetch_json(url)
+            if is_taifex:
+                rows, attempts, via = taifex.fetch(url, source_expected)
+            else:
+                rows, attempts = fetch_json(url)
             item["attempts"] = attempts
         except Exception as exc:  # noqa: BLE001
             error = str(exc)[:200]
@@ -348,6 +417,12 @@ def main():
         item["rows"] = len(rows)
         d = data_date(rows)
         item["dataDate"] = d.isoformat() if d else None
+        stored = stored_date(folder)
+        if is_taifex and d and stored and d < stored:
+            # The OpenAPI is a day behind what the CSV already gave: keep the newer file.
+            item.update(status="OK" if stored >= source_expected else "PENDING", dataDate=stored.isoformat(),
+                        note=f"kept; source has {d}; {via}")
+            continue
         prev = latest_file(folder)
         canonical = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if prev:
@@ -369,6 +444,8 @@ def main():
             item["status"] = "PENDING"
         else:
             item["status"] = "OK"
+        if via:
+            item["note"] = "; ".join(t for t in (item["note"], via) if t)
 
     statuses = {r["status"] for r in results}
     daily = [r for r in results if r["kind"] == "daily" and r["status"] in ("OK", "PENDING", "STALE")]
