@@ -8,6 +8,10 @@ on:
     types: [completed]  # whatever the conclusion: an earlier day may still be unsent
   repository_dispatch:
     types: [collected]  # sent by collect.yml after the morning collection, which raises no workflow_run
+  schedule:
+    # Tue–Sat 02:23 Taipei, for days whose data was complete the evening before: no collection has to end between
+    # 02:00 and 07:30 then. Not before 02:00, when after_hours_push.py does not wait for 07:30 yet.
+    - cron: "23 18 * * 1-5"
   workflow_dispatch:  # permission check only; nothing is delivered
 
 permissions:
