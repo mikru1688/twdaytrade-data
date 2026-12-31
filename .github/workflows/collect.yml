@@ -143,7 +143,8 @@ jobs:
           echo "::warning::could not start the push check; the next collection does it"
           exit 1
 
-  # TAIFEX OpenAPI shows a new trading day only the next morning (Taipei: still the old day at 04:48, new day seen at 07:23).
+  # Needed only when the TAIFEX CSV gave no new day: the OpenAPI shows it the next morning (Taipei: still the old day
+  # at 04:48, new day seen at 07:23).
   # Check every 15 minutes until 09:00. Two jobs, because one GitHub-hosted job may run 6 hours at most.
   wait:
     needs: collect

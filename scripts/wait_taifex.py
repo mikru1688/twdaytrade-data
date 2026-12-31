@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Wait for TAIFEX OpenAPI to publish the expected trading day, then ask for one more collection.
 
-TAIFEX OpenAPI switches to a new trading day early the next morning (Taipei). The late-evening run waits for
-that moment instead of leaving it to the 07:13 schedule, which GitHub often starts hours late.
+Normally the evening collection already has the day from the TAIFEX CSV and there is nothing to wait for. When the CSV
+refuses programs, only the OpenAPI is left, which switches to a new trading day early the next morning (Taipei).
+The late-evening run waits for that moment (asking the OpenAPI only) instead of leaving it to the 07:13 schedule, which GitHub often starts hours late.
 
 Read-only: stores nothing. Every POLL_SECONDS it asks for the pending sources in order and stops at the first one
 that still shows an older day, so a normal check is a single small request.
