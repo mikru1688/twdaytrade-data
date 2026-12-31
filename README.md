@@ -6,6 +6,8 @@ A scheduled GitHub Actions workflow fetches public open-data endpoints on weekda
 
 TAIFEX OpenAPI also shows a new trading day only the next morning. After collecting, the 21:13 run therefore checks TAIFEX every 15 minutes until 09:00 (`scripts/wait_taifex.py`, normally one small request per check) and starts one more collection as soon as all six datasets have the new day.
 
+The CSV address of the same TAIFEX datasets answers programs with HTTP 403 since 2026-12-25. `.github/workflows/check-taifex-csv.yml` asks it once every weekday evening (`scripts/check_taifex_csv.py`: one plain request, no retry, no attempt to pass the browser check). When the CSV comes back, it comments once on the status issue; the collector's source is changed only by hand.
+
 ## Data sources and license
 
 All data comes from Taiwan Stock Exchange, Taipei Exchange and Taiwan Futures Exchange OpenAPI endpoints, published as government open data under the [Open Government Data License, version 1.0](https://data.gov.tw/license) (政府資料開放授權條款－第1版). TAIFEX rows are stored under the column names of the CSV edition of the same datasets (the collector read that edition until 2026-12-24; values are identical). Provider: Securities and Futures Bureau, Financial Supervisory Commission (金融監督管理委員會證券期貨局). Per-dataset license entries on data.gov.tw are being verified; sources that do not qualify will be removed.
