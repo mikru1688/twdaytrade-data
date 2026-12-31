@@ -6,9 +6,9 @@ on:
     # Off-minute times: GitHub delays top-of-hour schedules by hours.
     - cron: "47 9 * * 1-5"   # Mon–Fri 17:47 collect
     - cron: "13 13 * * 1-5"  # Mon–Fri 21:13 collect + daily summary, then wait for TAIFEX until 09:00
-    - cron: "13 23 * * 0-4"  # Mon–Fri 07:13 check previous trading day + TAIFEX night session
+    - cron: "13 23 * * 0-5"  # Mon–Sat 07:13 check previous trading day + TAIFEX night session
     - cron: "43 6 * * 1-5"   # Mon–Fri 14:43 TAIFEX day session
-    - cron: "17 1 * * 1-5"   # Mon–Fri 09:17 backup (catches delayed/missed runs)
+    - cron: "17 1 * * 1-6"   # Mon–Sat 09:17 backup (catches delayed/missed runs)
   workflow_dispatch:
     inputs:
       slot:
@@ -50,9 +50,9 @@ jobs:
           case "${{ github.event.schedule }}" in
             "47 9 * * 1-5") echo "slot=17:47" >> "$GITHUB_OUTPUT" ;;
             "13 13 * * 1-5") echo "slot=21:13 總結" >> "$GITHUB_OUTPUT" ;;
-            "13 23 * * 0-4") echo "slot=07:13 檢查" >> "$GITHUB_OUTPUT" ;;
+            "13 23 * * 0-5") echo "slot=07:13 檢查" >> "$GITHUB_OUTPUT" ;;
             "43 6 * * 1-5") echo "slot=14:43 期貨日盤" >> "$GITHUB_OUTPUT" ;;
-            "17 1 * * 1-5") echo "slot=09:17 備援" >> "$GITHUB_OUTPUT" ;;
+            "17 1 * * 1-6") echo "slot=09:17 備援" >> "$GITHUB_OUTPUT" ;;
             *) echo "slot=${INPUT_SLOT:-手動}" >> "$GITHUB_OUTPUT" ;;
           esac
 
@@ -127,6 +127,21 @@ jobs:
             gh issue pin "$num" || true
           fi
           gh issue comment "$num" --body-file comment.md
+
+      # This run was started with GITHUB_TOKEN by the wait job, so its completion triggers no workflow_run:
+      # push.yml has to be started here. repository_dispatch is one of the two events GITHUB_TOKEN may raise.
+      - name: Start the push check
+        if: always() && inputs.slot == '換日補抓'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=collected && exit 0
+            sleep $((i * 15))
+          done
+          echo "::warning::could not start the push check; the next collection does it"
+          exit 1
 
   # TAIFEX OpenAPI shows a new trading day only the next morning (Taipei: still the old day at 04:48, new day seen at 07:23).
   # Check every 15 minutes until 09:00. Two jobs, because one GitHub-hosted job may run 6 hours at most.
