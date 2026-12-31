@@ -1,0 +1,43 @@
+name: Check TAIFEX CSV address
+
+# A workflow of its own: its result must neither fail, delay nor repeat a collection
+# (retry.yml and push.yml only look at "Collect open data").
+on:
+  schedule:
+    - cron: "37 11 * * 1-5"  # Mon–Fri 19:37 Taipei: late enough to see whether the CSV has the same day's data
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: check-taifex-csv
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Ask once
+        id: check
+        run: python3 -B scripts/check_taifex_csv.py
+
+      - name: Comment on the status issue, once
+        if: steps.check.outputs.result == 'back'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATUS_ISSUE_TITLE: Collector status  # same title as in collect.yml
+        run: |
+          num=$(gh issue list --state open --search "\"$STATUS_ISSUE_TITLE\" in:title" --json number,title --jq ".[] | select(.title == \"$STATUS_ISSUE_TITLE\") | .number" | head -n 1)
+          if [ -z "$num" ]; then echo "::error::no open status issue"; exit 1; fi
+          gh api --paginate "repos/$GH_REPO/issues/$num/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > posted.txt
+          if grep -qF '<!-- taifex-csv-back -->' posted.txt; then echo "already reported"; exit 0; fi
+          gh issue comment "$num" --body-file comment.md
